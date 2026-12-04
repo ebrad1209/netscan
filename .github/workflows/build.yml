@@ -40,8 +40,8 @@ jobs:
                   applicationId 'com.example.netscan'
                   minSdk 24
                   targetSdk 34
-                  versionCode 1
-                  versionName '1.0'
+                  versionCode 2
+                  versionName '1.1'
               }
           }
           EOF
@@ -51,6 +51,7 @@ jobs:
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
               <application android:label="المتصلين بالشبكة"
+                  android:usesCleartextTraffic="true"
                   android:theme="@android:style/Theme.DeviceDefault.Light">
                   <activity android:name=".MainActivity" android:exported="true">
                       <intent-filter>
@@ -68,9 +69,12 @@ jobs:
           import android.app.Activity;
           import android.os.Bundle;
           import android.widget.*;
+          import java.io.*;
           import java.net.*;
+          import java.nio.charset.StandardCharsets;
           import java.util.*;
           import java.util.concurrent.*;
+          import java.util.regex.*;
 
           public class MainActivity extends Activity {
               private Button button;
@@ -129,6 +133,128 @@ jobs:
                   return false;
               }
 
+              private byte[] udp(String ip, int port, byte[] query) {
+                  try (DatagramSocket s = new DatagramSocket()) {
+                      s.setSoTimeout(1000);
+                      s.send(new DatagramPacket(query, query.length, InetAddress.getByName(ip), port));
+                      DatagramPacket reply = new DatagramPacket(new byte[1500], 1500);
+                      s.receive(reply);
+                      return Arrays.copyOf(reply.getData(), reply.getLength());
+                  } catch (Exception e) {
+                      return null;
+                  }
+              }
+
+              private int readName(byte[] d, int pos, StringBuilder out) {
+                  int end = -1;
+                  for (int hops = 0; hops < 50; hops++) {
+                      int len = d[pos] & 255;
+                      if (len == 0) return end < 0 ? pos + 1 : end;
+                      if (len >= 192) {
+                          if (end < 0) end = pos + 2;
+                          pos = ((len & 63) << 8) | (d[pos + 1] & 255);
+                      } else {
+                          if (out.length() > 0) out.append('.');
+                          out.append(new String(d, pos + 1, len, StandardCharsets.UTF_8));
+                          pos += len + 1;
+                      }
+                  }
+                  throw new IllegalArgumentException();
+              }
+
+              private String mdnsName(String ip) {
+                  try {
+                      String[] p = ip.split("\\.");
+                      ByteArrayOutputStream q = new ByteArrayOutputStream();
+                      q.write(new byte[]{0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0});
+                      for (String part : new String[]{p[3], p[2], p[1], p[0], "in-addr", "arpa"}) {
+                          q.write(part.length());
+                          q.write(part.getBytes());
+                      }
+                      q.write(new byte[]{0, 0, 12, 0, 1});
+                      byte[] d = udp(ip, 5353, q.toByteArray());
+                      if (d == null || (d[6] == 0 && d[7] == 0)) return null;
+                      int pos = 12;
+                      for (int i = 0; i < (d[5] & 255); i++) pos = readName(d, pos, new StringBuilder()) + 4;
+                      pos = readName(d, pos, new StringBuilder());
+                      if (d[pos + 1] != 12) return null;
+                      StringBuilder name = new StringBuilder();
+                      readName(d, pos + 10, name);
+                      return name.toString().replaceAll("\\.local$", "");
+                  } catch (Exception e) {
+                      return null;
+                  }
+              }
+
+              private String netbiosName(String ip) {
+                  try {
+                      byte[] q = new byte[50];
+                      q[1] = 1;
+                      q[5] = 1;
+                      q[12] = 32;
+                      q[13] = 'C';
+                      q[14] = 'K';
+                      for (int i = 15; i < 45; i++) q[i] = 'A';
+                      q[47] = 33;
+                      q[49] = 1;
+                      byte[] d = udp(ip, 137, q);
+                      if (d == null) return null;
+                      for (int i = 0; i < (d[56] & 255); i++) {
+                          int at = 57 + i * 18;
+                          if (d[at + 15] == 0 && (d[at + 16] & 128) == 0) return new String(d, at, 15).trim();
+                      }
+                  } catch (Exception ignored) { }
+                  return null;
+              }
+
+              private Map<String, String> upnpDevices() {
+                  Map<String, String> locations = new HashMap<>();
+                  try (DatagramSocket s = new DatagramSocket()) {
+                      byte[] q = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
+                              + "MAN: \"ssdp:discover\"\r\nMX: 2\r\nST: upnp:rootdevice\r\n\r\n").getBytes();
+                      s.send(new DatagramPacket(q, q.length, InetAddress.getByName("239.255.255.250"), 1900));
+                      s.setSoTimeout(500);
+                      long stop = System.currentTimeMillis() + 3000;
+                      while (System.currentTimeMillis() < stop) {
+                          try {
+                              DatagramPacket r = new DatagramPacket(new byte[2000], 2000);
+                              s.receive(r);
+                              for (String line : new String(r.getData(), 0, r.getLength()).split("\r\n")) {
+                                  if (line.toLowerCase(Locale.ROOT).startsWith("location:"))
+                                      locations.put(r.getAddress().getHostAddress(), line.substring(9).trim());
+                              }
+                          } catch (SocketTimeoutException ignored) { }
+                      }
+                  } catch (Exception ignored) { }
+
+                  Map<String, String> info = new HashMap<>();
+                  for (Map.Entry<String, String> e : locations.entrySet()) {
+                      String text = "";
+                      try {
+                          URL url = new URL(e.getValue());
+                          if (!url.getHost().equals(e.getKey())) continue;
+                          HttpURLConnection c = (HttpURLConnection) url.openConnection();
+                          c.setConnectTimeout(1500);
+                          c.setReadTimeout(1500);
+                          StringBuilder xml = new StringBuilder();
+                          try (BufferedReader in = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
+                              String line;
+                              while ((line = in.readLine()) != null && xml.length() < 100000) xml.append(line);
+                          }
+                          text += tag(xml.toString(), "friendlyName", "الاسم: ");
+                          text += tag(xml.toString(), "manufacturer", "الشركة: ");
+                          text += tag(xml.toString(), "modelName", "الموديل: ");
+                      } catch (Exception ignored) { }
+                      info.put(e.getKey(), text);
+                  }
+                  return info;
+              }
+
+              private String tag(String xml, String name, String label) {
+                  Matcher m = Pattern.compile("<" + name + ">([^<]+)</" + name + ">").matcher(xml);
+                  return m.find() ? "\n" + label + m.group(1).trim() : "";
+              }
+
               private void scan() {
                   String text;
                   try {
@@ -137,17 +263,26 @@ jobs:
                           text = "اتصل بالواي فاي الأول";
                       } else {
                           String prefix = me.substring(0, me.lastIndexOf('.') + 1);
+                          Map<String, String> upnp = upnpDevices();
                           ExecutorService pool = Executors.newFixedThreadPool(40);
                           List<Future<String>> jobs = new ArrayList<>();
                           for (int i = 1; i < 255; i++) {
                               String ip = prefix + i;
                               jobs.add(pool.submit(() -> {
-                                  if (!ip.equals(me) && !isAlive(ip)) return null;
-                                  String name = InetAddress.getByName(ip).getCanonicalHostName();
+                                  if (!ip.equals(me) && !isAlive(ip) && !upnp.containsKey(ip)) return null;
                                   String line = ip;
-                                  if (ip.equals(me)) line += "  (موبايلك)";
-                                  else if (ip.equals(prefix + "1")) line += "  (غالباً الراوتر)";
-                                  if (!name.equals(ip)) line += "\n" + name;
+                                  if (ip.equals(me)) return line + "  (موبايلك)\n" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL;
+                                  if (ip.equals(prefix + "1")) line += "  (غالباً الراوتر)";
+                                  String name = mdnsName(ip);
+                                  if (name == null) name = netbiosName(ip);
+                                  if (name == null) {
+                                      String dns = InetAddress.getByName(ip).getCanonicalHostName();
+                                      if (!dns.equals(ip)) name = dns;
+                                  }
+                                  String details = upnp.containsKey(ip) ? upnp.get(ip) : "";
+                                  if (name != null) line += "\nاسم الشبكة: " + name;
+                                  line += details;
+                                  if (name == null && details.isEmpty()) line += "\nالجهاز ما أعلنش عن اسمه";
                                   return line;
                               }));
                           }
