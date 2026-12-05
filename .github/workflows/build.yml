@@ -1,319 +1,201 @@
-name: Build APK
+package com.litebook2.app;
 
-on:
-  push:
-  workflow_dispatch:
+import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.Context;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Environment;
+import android.view.Gravity;
+import android.webkit.CookieManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.Toast;
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+public class MainActivity extends Activity {
 
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
+    private WebView webView;
+    private int fontSize = 17;
+    private boolean isBold = false;
+    private String lastCapturedVideoUrl = "";
 
-      - name: Create project files
-        run: |
-          mkdir -p src/main/java/com/example/netscan
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
 
-          cat > settings.gradle <<'EOF'
-          pluginManagement {
-              repositories { google(); mavenCentral(); gradlePluginPortal() }
-          }
-          dependencyResolutionManagement {
-              repositories { google(); mavenCentral() }
-          }
-          rootProject.name = 'netscan'
-          EOF
+        LinearLayout rootLayout = new LinearLayout(this);
+        rootLayout.setOrientation(LinearLayout.VERTICAL);
+        rootLayout.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT));
 
-          cat > build.gradle <<'EOF'
-          plugins { id 'com.android.application' version '8.5.2' }
-          android {
-              namespace 'com.example.netscan'
-              compileSdk 34
-              defaultConfig {
-                  applicationId 'com.example.netscan'
-                  minSdk 24
-                  targetSdk 34
-                  versionCode 2
-                  versionName '1.1'
-              }
-          }
-          EOF
+        webView = new WebView(this);
+        LinearLayout.LayoutParams webParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f);
+        webView.setLayoutParams(webParams);
 
-          cat > src/main/AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-              <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-              <application android:label="المتصلين بالشبكة"
-                  android:usesCleartextTraffic="true"
-                  android:theme="@android:style/Theme.DeviceDefault.Light">
-                  <activity android:name=".MainActivity" android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
-          EOF
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setLoadsImagesAutomatically(true);
+        settings.setUserAgentString("Mozilla/5.0 (Linux; Android 11; Redmi Note 10 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
 
-          cat > src/main/java/com/example/netscan/MainActivity.java <<'EOF'
-          package com.example.netscan;
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
-          import android.app.Activity;
-          import android.os.Bundle;
-          import android.widget.*;
-          import java.io.*;
-          import java.net.*;
-          import java.nio.charset.StandardCharsets;
-          import java.util.*;
-          import java.util.concurrent.*;
-          import java.util.regex.*;
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                String url = request.getUrl().toString();
+                // التقاط روابط الفيديو الحقيقية من سيرفرات فيسبوك (fbcdn)
+                if (url.contains("fbcdn.net") && (url.contains(".mp4") || url.contains("mime_type=video"))) {
+                    // إزالة أجزاء التقطيع (bytestart/byteend) للحصول على ملف الفيديو الكامل بأقل جودة
+                    String cleanMp4 = url.replaceAll("&bytestart=\\d+", "").replaceAll("&byteend=\\d+", "");
+                    lastCapturedVideoUrl = cleanMp4;
+                }
+                return super.shouldInterceptRequest(view, request);
+            }
 
-          public class MainActivity extends Activity {
-              private Button button;
-              private TextView result;
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                applyStyle();
+            }
+        });
 
-              @Override
-              protected void onCreate(Bundle state) {
-                  super.onCreate(state);
-                  LinearLayout layout = new LinearLayout(this);
-                  layout.setOrientation(LinearLayout.VERTICAL);
-                  layout.setPadding(40, 100, 40, 40);
+        LinearLayout toolbar = new LinearLayout(this);
+        toolbar.setOrientation(LinearLayout.HORIZONTAL);
+        toolbar.setBackgroundColor(Color.parseColor("#1877F2"));
+        toolbar.setGravity(Gravity.CENTER);
+        toolbar.setPadding(8, 8, 8, 8);
+        toolbar.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
 
-                  button = new Button(this);
-                  button.setText("افحص الشبكة");
-                  result = new TextView(this);
-                  result.setTextSize(18);
-                  result.setPadding(0, 30, 0, 0);
-                  result.setTextIsSelectable(true);
+        Button btnInc = createToolbarButton("خط +");
+        Button btnDec = createToolbarButton("خط -");
+        Button btnBold = createToolbarButton("عريض (B)");
+        Button btnDownload = createToolbarButton("تحميل ⬇");
 
-                  ScrollView scroll = new ScrollView(this);
-                  scroll.addView(result);
-                  layout.addView(button);
-                  layout.addView(scroll);
-                  setContentView(layout);
+        btnInc.setOnClickListener(v -> {
+            fontSize += 2;
+            applyStyle();
+            Toast.makeText(this, "حجم الخط: " + fontSize, Toast.LENGTH_SHORT).show();
+        });
 
-                  button.setOnClickListener(v -> {
-                      button.setEnabled(false);
-                      result.setText("جاري الفحص...");
-                      new Thread(this::scan).start();
-                  });
-              }
+        btnDec.setOnClickListener(v -> {
+            if (fontSize > 12) {
+                fontSize -= 2;
+                applyStyle();
+                Toast.makeText(this, "حجم الخط: " + fontSize, Toast.LENGTH_SHORT).show();
+            }
+        });
 
-              private String myIp() throws Exception {
-                  for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                      if (!ni.getName().startsWith("wlan")) continue;
-                      for (InetAddress a : Collections.list(ni.getInetAddresses())) {
-                          if (a instanceof Inet4Address) return a.getHostAddress();
-                      }
-                  }
-                  return null;
-              }
+        btnBold.setOnClickListener(v -> {
+            isBold = !isBold;
+            applyStyle();
+            Toast.makeText(this, isBold ? "تم تفعيل الخط العريض" : "تم إلغاء الخط العريض", Toast.LENGTH_SHORT).show();
+        });
 
-              private boolean isAlive(String ip) {
-                  try {
-                      Process p = Runtime.getRuntime().exec(new String[]{"/system/bin/ping", "-c", "1", "-W", "1", ip});
-                      if (p.waitFor() == 0) return true;
-                  } catch (Exception ignored) { }
-                  for (int port : new int[]{80, 443, 445, 62078}) {
-                      try (Socket s = new Socket()) {
-                          s.connect(new InetSocketAddress(ip, port), 300);
-                          return true;
-                      } catch (ConnectException e) {
-                          if (String.valueOf(e.getMessage()).contains("ECONNREFUSED")) return true;
-                      } catch (Exception ignored) { }
-                  }
-                  return false;
-              }
+        btnDownload.setOnClickListener(v -> extractAndDownloadVideo());
 
-              private byte[] udp(String ip, int port, byte[] query) {
-                  try (DatagramSocket s = new DatagramSocket()) {
-                      s.setSoTimeout(1000);
-                      s.send(new DatagramPacket(query, query.length, InetAddress.getByName(ip), port));
-                      DatagramPacket reply = new DatagramPacket(new byte[1500], 1500);
-                      s.receive(reply);
-                      return Arrays.copyOf(reply.getData(), reply.getLength());
-                  } catch (Exception e) {
-                      return null;
-                  }
-              }
+        toolbar.addView(btnInc);
+        toolbar.addView(btnDec);
+        toolbar.addView(btnBold);
+        toolbar.addView(btnDownload);
 
-              private int readName(byte[] d, int pos, StringBuilder out) {
-                  int end = -1;
-                  for (int hops = 0; hops < 50; hops++) {
-                      int len = d[pos] & 255;
-                      if (len == 0) return end < 0 ? pos + 1 : end;
-                      if (len >= 192) {
-                          if (end < 0) end = pos + 2;
-                          pos = ((len & 63) << 8) | (d[pos + 1] & 255);
-                      } else {
-                          if (out.length() > 0) out.append('.');
-                          out.append(new String(d, pos + 1, len, StandardCharsets.UTF_8));
-                          pos += len + 1;
-                      }
-                  }
-                  throw new IllegalArgumentException();
-              }
+        rootLayout.addView(webView);
+        rootLayout.addView(toolbar);
+        setContentView(rootLayout);
 
-              private String mdnsName(String ip) {
-                  try {
-                      String[] p = ip.split("\\.");
-                      ByteArrayOutputStream q = new ByteArrayOutputStream();
-                      q.write(new byte[]{0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0});
-                      for (String part : new String[]{p[3], p[2], p[1], p[0], "in-addr", "arpa"}) {
-                          q.write(part.length());
-                          q.write(part.getBytes());
-                      }
-                      q.write(new byte[]{0, 0, 12, 0, 1});
-                      byte[] d = udp(ip, 5353, q.toByteArray());
-                      if (d == null || (d[6] == 0 && d[7] == 0)) return null;
-                      int pos = 12;
-                      for (int i = 0; i < (d[5] & 255); i++) pos = readName(d, pos, new StringBuilder()) + 4;
-                      pos = readName(d, pos, new StringBuilder());
-                      if (d[pos + 1] != 12) return null;
-                      StringBuilder name = new StringBuilder();
-                      readName(d, pos + 10, name);
-                      return name.toString().replaceAll("\\.local$", "");
-                  } catch (Exception e) {
-                      return null;
-                  }
-              }
+        webView.loadUrl("https://m.facebook.com");
+    }
 
-              private String netbiosName(String ip) {
-                  try {
-                      byte[] q = new byte[50];
-                      q[1] = 1;
-                      q[5] = 1;
-                      q[12] = 32;
-                      q[13] = 'C';
-                      q[14] = 'K';
-                      for (int i = 15; i < 45; i++) q[i] = 'A';
-                      q[47] = 33;
-                      q[49] = 1;
-                      byte[] d = udp(ip, 137, q);
-                      if (d == null) return null;
-                      for (int i = 0; i < (d[56] & 255); i++) {
-                          int at = 57 + i * 18;
-                          if (d[at + 15] == 0 && (d[at + 16] & 128) == 0) return new String(d, at, 15).trim();
-                      }
-                  } catch (Exception ignored) { }
-                  return null;
-              }
+    private Button createToolbarButton(String text) {
+        Button btn = new Button(this);
+        btn.setText(text);
+        btn.setTextColor(Color.parseColor("#1877F2"));
+        btn.setBackgroundColor(Color.WHITE);
+        btn.setTextSize(13);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
+        params.setMargins(6, 4, 6, 4);
+        btn.setLayoutParams(params);
+        return btn;
+    }
 
-              private Map<String, String> upnpDevices() {
-                  Map<String, String> locations = new HashMap<>();
-                  try (DatagramSocket s = new DatagramSocket()) {
-                      byte[] q = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
-                              + "MAN: \"ssdp:discover\"\r\nMX: 2\r\nST: upnp:rootdevice\r\n\r\n").getBytes();
-                      s.send(new DatagramPacket(q, q.length, InetAddress.getByName("239.255.255.250"), 1900));
-                      s.setSoTimeout(500);
-                      long stop = System.currentTimeMillis() + 3000;
-                      while (System.currentTimeMillis() < stop) {
-                          try {
-                              DatagramPacket r = new DatagramPacket(new byte[2000], 2000);
-                              s.receive(r);
-                              for (String line : new String(r.getData(), 0, r.getLength()).split("\r\n")) {
-                                  if (line.toLowerCase(Locale.ROOT).startsWith("location:"))
-                                      locations.put(r.getAddress().getHostAddress(), line.substring(9).trim());
-                              }
-                          } catch (SocketTimeoutException ignored) { }
-                      }
-                  } catch (Exception ignored) { }
+    private void applyStyle() {
+        String weight = isBold ? "bold" : "normal";
+        String js = "javascript:(function() {" +
+                "var style = document.getElementById('litebook-style');" +
+                "if (!style) {" +
+                "   style = document.createElement('style');" +
+                "   style.id = 'litebook-style';" +
+                "   document.head.appendChild(style);" +
+                "}" +
+                "style.innerHTML = 'body, p, span, div, a, h1, h2, h3 { font-size: " + fontSize + "px !important; font-weight: " + weight + " !important; line-height: 1.5 !important; }';" +
+                "})();";
+        webView.evaluateJavascript(js, null);
+    }
 
-                  Map<String, String> info = new HashMap<>();
-                  for (Map.Entry<String, String> e : locations.entrySet()) {
-                      String text = "";
-                      try {
-                          URL url = new URL(e.getValue());
-                          if (!url.getHost().equals(e.getKey())) continue;
-                          HttpURLConnection c = (HttpURLConnection) url.openConnection();
-                          c.setConnectTimeout(1500);
-                          c.setReadTimeout(1500);
-                          StringBuilder xml = new StringBuilder();
-                          try (BufferedReader in = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
-                              String line;
-                              while ((line = in.readLine()) != null && xml.length() < 100000) xml.append(line);
-                          }
-                          text += tag(xml.toString(), "friendlyName", "الاسم: ");
-                          text += tag(xml.toString(), "manufacturer", "الشركة: ");
-                          text += tag(xml.toString(), "modelName", "الموديل: ");
-                      } catch (Exception ignored) { }
-                      info.put(e.getKey(), text);
-                  }
-                  return info;
-              }
+    private void extractAndDownloadVideo() {
+        if (!lastCapturedVideoUrl.isEmpty()) {
+            startDownload(lastCapturedVideoUrl);
+            return;
+        }
 
-              private String tag(String xml, String name, String label) {
-                  Matcher m = Pattern.compile("<" + name + ">([^<]+)</" + name + ">").matcher(xml);
-                  return m.find() ? "\n" + label + m.group(1).trim() : "";
-              }
+        String js = "(function() {" +
+                "var html = document.documentElement.innerHTML;" +
+                "var sdMatch = html.match(/\"sd_src\":\"([^\"]+)\"/);" +
+                "if (sdMatch && sdMatch[1]) return sdMatch[1].replace(/\\\\/g, '');" +
+                "return '';" +
+                "})();";
 
-              private void scan() {
-                  String text;
-                  try {
-                      String me = myIp();
-                      if (me == null) {
-                          text = "اتصل بالواي فاي الأول";
-                      } else {
-                          String prefix = me.substring(0, me.lastIndexOf('.') + 1);
-                          Map<String, String> upnp = upnpDevices();
-                          ExecutorService pool = Executors.newFixedThreadPool(40);
-                          List<Future<String>> jobs = new ArrayList<>();
-                          for (int i = 1; i < 255; i++) {
-                              String ip = prefix + i;
-                              jobs.add(pool.submit(() -> {
-                                  if (!ip.equals(me) && !isAlive(ip) && !upnp.containsKey(ip)) return null;
-                                  String line = ip;
-                                  if (ip.equals(me)) return line + "  (موبايلك)\n" + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL;
-                                  if (ip.equals(prefix + "1")) line += "  (غالباً الراوتر)";
-                                  String name = mdnsName(ip);
-                                  if (name == null) name = netbiosName(ip);
-                                  if (name == null) {
-                                      String dns = InetAddress.getByName(ip).getCanonicalHostName();
-                                      if (!dns.equals(ip)) name = dns;
-                                  }
-                                  String details = upnp.containsKey(ip) ? upnp.get(ip) : "";
-                                  if (name != null) line += "\nاسم الشبكة: " + name;
-                                  line += details;
-                                  if (name == null && details.isEmpty()) line += "\nالجهاز ما أعلنش عن اسمه";
-                                  return line;
-                              }));
-                          }
-                          StringBuilder found = new StringBuilder();
-                          int count = 0;
-                          for (Future<String> job : jobs) {
-                              String line = job.get();
-                              if (line != null) {
-                                  found.append(line).append("\n\n");
-                                  count++;
-                              }
-                          }
-                          pool.shutdown();
-                          text = "عدد الأجهزة: " + count + "\n\n" + found;
-                      }
-                  } catch (Exception e) {
-                      text = "حصل خطأ: " + e.getMessage();
-                  }
-                  String shown = text;
-                  runOnUiThread(() -> {
-                      result.setText(shown);
-                      button.setEnabled(true);
-                  });
-              }
-          }
-          EOF
+        webView.evaluateJavascript(js, value -> {
+            if (value != null && !value.equals("null") && !value.equals("\"\"")) {
+                String cleanUrl = value.replace("\"", "").replace("\\u0025", "%").replace("\\/", "/");
+                if (cleanUrl.startsWith("http")) {
+                    startDownload(cleanUrl);
+                    return;
+                }
+            }
+            Toast.makeText(this, "اضغط تشغيل على الفيديو لمدة ثانيتين ثم اضغط تحميل", Toast.LENGTH_SHORT).show();
+        });
+    }
 
-      - name: Build
-        run: gradle assembleDebug
+    private void startDownload(String url) {
+        try {
+            DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+            request.setTitle("تحميل فيديو فيسبوك");
+            request.setDescription("جاري حفظ الفيديو في مجلد التنزيلات...");
+            request.addRequestHeader("User-Agent", "Mozilla/5.0 (Linux; Android 11; Redmi Note 10 Pro) AppleWebKit/537.36");
+            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "LiteBook_" + System.currentTimeMillis() + ".mp4");
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: netscan-apk
-          path: build/outputs/apk/debug/*.apk
+            DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (manager != null) {
+                manager.enqueue(request);
+                Toast.makeText(this, "بدأ التحميل في مجلد Downloads", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "خطأ في التحميل: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            super.onBackPressed();
+        }
+    }
+}
